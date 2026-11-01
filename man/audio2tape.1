@@ -96,9 +96,10 @@ give brief usage help, listing available options.
 output version information.
 .TP
 .I infile
-specifies the audio file to be converted. This file can be in any of the
-sound formats supported by
-.IR libaudiofile .
+specifies the WAV file to be converted. Supported inputs are little-endian
+integer PCM WAV files with 8, 16, 24 or 32 bits per sample, including
+full-width extensible PCM. Multiple channels are averaged to mono.
+Floating-point and compressed audio are not supported.
 .TP
 .I outfile
 specifies the output tape file. The format will be determined by the

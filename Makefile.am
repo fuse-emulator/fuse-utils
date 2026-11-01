@@ -41,15 +41,13 @@ bin_PROGRAMS = createhdf \
 	       tape2pulses \
 	       tzxlist
 
-if BUILD_AUDIOTOOLS
 bin_PROGRAMS += audio2tape
-endif
 
 if BUILD_RZXCHECK
 bin_PROGRAMS += rzxcheck
 endif
 
-EXTRA_PROGRAMS = rzxcheck audio2tape
+EXTRA_PROGRAMS = rzxcheck
 
 AM_CPPFLAGS = $(LIBSPECTRUM_CFLAGS) $(GLIB_CFLAGS)
 
@@ -122,8 +120,7 @@ audio2tape_SOURCES = audio2tape.cc importer/soundfile.cc importer/trigger.cc \
                      converter/getpulse1.cc converter/getpulse2.cc \
                      converter/getsync2.cc converter/romloader.cc \
                      converter/romloaderstate.cc utils.c
-audio2tape_CPPFLAGS = $(AM_CPPFLAGS) $(AUDIOFILE_CFLAGS)
-audio2tape_LDADD = $(LIBSPECTRUM_LIBS) $(AUDIOFILE_LIBS) \
+audio2tape_LDADD = $(LIBSPECTRUM_LIBS) \
                    compat/libcompatos.a
 
 tape2wav_SOURCES = tape2wav.c utils.c

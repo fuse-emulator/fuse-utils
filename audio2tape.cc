@@ -1,4 +1,4 @@
-/* audio2tape.cc: Convert audio files (wav, voc, etc.) to tape files (.tzx,.csw)
+/* audio2tape.cc: Convert PCM WAV files to tape files (.tzx,.csw)
    Copyright (c) 2007-2008 Fredrick Meunier
    Copyright (c) 2015 Sergio Baldovi
 
@@ -336,7 +336,7 @@ show_help( void )
 {
   std::cout <<
     "Usage: audio2tape [OPTION]... <infile> <outfile>\n"
-    "Converts audio files to ZX Spectrum tape images, including TAP, TZX, PZX and CSW.\n"
+    "Converts PCM WAV files to ZX Spectrum tape images, including TAP, TZX, PZX and CSW.\n"
     "Output format is selected by filename extension (default: TZX).\n"
     "\n"
     "Options:\n"

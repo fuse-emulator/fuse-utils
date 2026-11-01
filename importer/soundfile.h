@@ -1,4 +1,4 @@
-/* soundfile.h: Convert audio files (wav, voc, etc.) to lists of pulses
+/* soundfile.h: Convert PCM WAV files to lists of pulses
    Copyright (c) 2008 Fredrick Meunier
 
    This program is free software; you can redistribute it and/or modify

@@ -232,29 +232,35 @@ AS_IF([test "$fakeglib" = no], [
   )
 ])
 
-# Look for audiofile (default=yes)
-AC_MSG_CHECKING(whether to use audiofile)
-AC_ARG_WITH(audiofile,
-[  --without-audiofile     don't use audiofile],
-if test "$withval" = no; then audiofile=no; else audiofile=yes; fi,
-audiofile=yes)
-AC_MSG_RESULT($audiofile)
-if test "$audiofile" = yes; then
-  PKG_CHECK_MODULES(
-    AUDIOFILE,
-    audiofile,
-    AC_DEFINE([HAVE_LIB_AUDIOFILE], 1, [Defined if we've got audiofile]),
-    true
-  )
-  if test -z "$AUDIOFILE_LIBS"; then
-    AM_PATH_AUDIOFILE(
-      0.2.3,
-      AC_DEFINE([HAVE_LIB_AUDIOFILE], 1, [Defined if we've got audiofile]),
-      audiofile=no
-    )
-  fi
-fi
-AM_CONDITIONAL(BUILD_AUDIOTOOLS, test "$audiofile" = yes)
+# Require the public raw PCM WAV API, including its exported symbols.
+AC_MSG_CHECKING([for libspectrum PCM WAV I/O])
+saved_CPPFLAGS="$CPPFLAGS"
+saved_LIBS="$LIBS"
+CPPFLAGS="$CPPFLAGS $LIBSPECTRUM_CFLAGS"
+LIBS="$LIBSPECTRUM_LIBS $LIBS"
+AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <libspectrum.h>
+#if !defined LIBSPECTRUM_SUPPORTS_WAV_PCM_IO || !LIBSPECTRUM_SUPPORTS_WAV_PCM_IO
+#error PCM WAV I/O is required
+#endif
+]], [[
+libspectrum_wav_reader *reader = 0;
+libspectrum_wav_writer *writer = 0;
+libspectrum_signed_word sample;
+size_t rate, length, frames;
+libspectrum_wav_reader_open( &reader, "input.wav", &rate, &length );
+libspectrum_wav_reader_read( reader, &sample, 1, &frames );
+libspectrum_wav_reader_close( reader );
+libspectrum_wav_writer_open( &writer, "output.wav", 44100,
+                            LIBSPECTRUM_WAV_SAMPLE_UNSIGNED_8, 0 );
+libspectrum_wav_writer_write( writer, 0, 0 );
+libspectrum_wav_writer_close( writer );
+]])], [wav_pcm_io=yes], [wav_pcm_io=no])
+CPPFLAGS="$saved_CPPFLAGS"
+LIBS="$saved_LIBS"
+AC_MSG_RESULT([$wav_pcm_io])
+AS_IF([test "$wav_pcm_io" != yes],
+  [AC_MSG_ERROR([libspectrum with public PCM WAV I/O support is required])])
 
 # Look for iconv (default=yes)
 AC_MSG_CHECKING(whether to use iconv)
@@ -321,7 +327,7 @@ echo "zlib support: $have_zlib"
 echo "libjpeg support: $have_libjpeg"
 echo "libpng support: $have_libpng"
 echo "libgcrypt support: $libgcrypt"
-echo "libaudiofile support: $audiofile"
+echo "libspectrum PCM WAV I/O: $wav_pcm_io"
 echo "libspectrum's internal GLib replacement: $fakeglib"
 echo ""
 echo "Type 'make' to compile the Fuse utils"

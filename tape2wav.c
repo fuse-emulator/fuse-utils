@@ -24,10 +24,7 @@
 
 #include "config.h"
 
-#include <errno.h>
-#include <fcntl.h>
 #include <getopt.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,16 +40,9 @@
 #include "utils.h"
 
 #define PROGRAM_NAME "tape2wav"
-#define WAV_FORMAT_PCM 1
-#define WAV_NUM_CHANNELS 1
-#define WAV_BITS_PER_SAMPLE 8
-#define WAV_FMT_CHUNK_SIZE 16
-#define WAV_HEADER_SIZE 44
 
 static void show_help( void );
 static void show_version( void );
-static int write_all( int fd, const void *buffer, size_t length,
-                      const char *filename );
 static int read_tape( char *filename, libspectrum_tape **tape );
 static int write_tape( char *filename, libspectrum_tape *tape );
 
@@ -186,38 +176,9 @@ read_tape( char *filename, libspectrum_tape **tape )
 }
 
 static int
-write_all( int fd, const void *buffer, size_t length, const char *filename )
-{
-  const libspectrum_byte *ptr = buffer;
-
-  while( length ) {
-    ssize_t written = write( fd, ptr, length );
-
-    if( written < 0 ) {
-      if( errno == EINTR ) continue;
-
-      fprintf( stderr, "%s: error writing to '%s'\n", progname, filename );
-      return 1;
-    }
-
-    if( !written ) {
-      fprintf( stderr, "%s: error writing to '%s'\n", progname, filename );
-      return 1;
-    }
-
-    ptr += written;
-    length -= written;
-  }
-
-  return 0;
-}
-
-static int
 write_tape( char *filename, libspectrum_tape *tape )
 {
-  libspectrum_buffer *header_buffer;
   libspectrum_buffer *sample_buffer;
-  libspectrum_byte *header_data;
   libspectrum_byte *sample_data;
   size_t tape_length = 0;
   size_t terminal_pulse_length;
@@ -226,16 +187,13 @@ write_tape( char *filename, libspectrum_tape *tape )
   short level = 0; /* The last level output to this block */
   libspectrum_tape_edge edge = { 0 };
   libspectrum_dword balance_tstates = 0;
-  int close_fd = 0, fd = -1, res = 1;
-  uint32_t subchunk2size;
-  uint32_t byte_rate;
-  uint16_t block_align;
+  libspectrum_wav_writer *writer = NULL;
+  const char *output_filename = filename;
+  int res = 1;
 
   unsigned int scale = 3500000/sample_rate;
 
-  header_buffer = libspectrum_buffer_alloc();
   sample_buffer = libspectrum_buffer_alloc();
-  header_data = NULL;
   sample_data = NULL;
 
   while( !(edge.flags & LIBSPECTRUM_TAPE_FLAGS_TAPE) ) {
@@ -243,7 +201,6 @@ write_tape( char *filename, libspectrum_tape *tape )
 
     error = libspectrum_tape_get_next_edge( &edge, tape );
     if( error != LIBSPECTRUM_ERROR_NONE ) {
-      libspectrum_buffer_free( header_buffer );
       libspectrum_buffer_free( sample_buffer );
       return 1;
     }
@@ -283,66 +240,25 @@ write_tape( char *filename, libspectrum_tape *tape )
 
   tape_length = libspectrum_buffer_get_data_size( sample_buffer );
   sample_data = libspectrum_buffer_get_data( sample_buffer );
-  subchunk2size = tape_length;
-  byte_rate = sample_rate * WAV_NUM_CHANNELS * WAV_BITS_PER_SAMPLE / 8;
-  block_align = WAV_NUM_CHANNELS * WAV_BITS_PER_SAMPLE / 8;
-
-  libspectrum_buffer_write( header_buffer, "RIFF", 4 );
-  libspectrum_buffer_write_dword( header_buffer,
-                                  WAV_HEADER_SIZE - 8 + subchunk2size );
-  libspectrum_buffer_write( header_buffer, "WAVE", 4 );
-  libspectrum_buffer_write( header_buffer, "fmt ", 4 );
-  libspectrum_buffer_write_dword( header_buffer, WAV_FMT_CHUNK_SIZE );
-  libspectrum_buffer_write_word( header_buffer, WAV_FORMAT_PCM );
-  libspectrum_buffer_write_word( header_buffer, WAV_NUM_CHANNELS );
-  libspectrum_buffer_write_dword( header_buffer, sample_rate );
-  libspectrum_buffer_write_dword( header_buffer, byte_rate );
-  libspectrum_buffer_write_word( header_buffer, block_align );
-  libspectrum_buffer_write_word( header_buffer, WAV_BITS_PER_SAMPLE );
-  libspectrum_buffer_write( header_buffer, "data", 4 );
-  libspectrum_buffer_write_dword( header_buffer, subchunk2size );
-
-  header_data = libspectrum_buffer_get_data( header_buffer );
-
   if( strncmp( filename, "-", 1 ) == 0 ) {
-    fd = fileno( stdout );
-    if( isatty( fd ) ) {
+    if( isatty( fileno( stdout ) ) ) {
       fprintf( stderr, "%s: won't output binary data to a terminal\n",
                progname );
       goto out;
     }
-  } else {
-    fd = open( filename, O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0666 );
-    if( fd == -1 ) {
-      fprintf( stderr, "%s: unable to open file '%s' for writing\n", progname,
-               filename );
-      goto out;
-    }
-    close_fd = 1;
+    output_filename = NULL;
   }
 
-#ifdef WIN32
-  setmode( fd, O_BINARY );
-#endif                          /* #ifdef WIN32 */
+  if( libspectrum_wav_writer_open( &writer, output_filename, sample_rate,
+                                  LIBSPECTRUM_WAV_SAMPLE_UNSIGNED_8,
+                                  tape_length ) ) goto out;
 
-  if( write_all( fd, header_data,
-                 libspectrum_buffer_get_data_size( header_buffer ), filename ) ) {
-    goto out;
-  }
-
-  if( write_all( fd, sample_data, subchunk2size, filename ) ) {
-    goto out;
-  }
-
-  res = 0;
+  res = libspectrum_wav_writer_write( writer, sample_data, tape_length );
+  error = libspectrum_wav_writer_close( writer );
+  if( !res ) res = error;
 
 out:
 
-  if( close_fd && close( fd ) != 0 ) {
-    fprintf( stderr, "%s: error closing '%s'\n", progname, filename );
-  }
-
-  libspectrum_buffer_free( header_buffer );
   libspectrum_buffer_free( sample_buffer );
 
   return res;

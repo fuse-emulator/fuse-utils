@@ -1,4 +1,4 @@
-/* soundfile.cc: Convert audio files (wav, voc, etc.) to lists of pulses
+/* soundfile.cc: Convert PCM WAV files to lists of pulses
    Copyright (c) 2007-2008 Fredrick Meunier
 
    This program is free software; you can redistribute it and/or modify
@@ -26,7 +26,7 @@
 #include <iomanip>
 #include <sstream>
 
-#include <audiofile.h>
+#include <vector>
 
 #include "interpolator.h"
 #include "schmitt.h"
@@ -39,67 +39,50 @@ soundfile::soundfile( std::string filename, trigger* edge_detector,
   if( !edge_detector )
     throw audio2tape_exception("missing edge detector");
 
-  amplitude_frequency_table.reserve(256);
-  for( size_t i = 0; i < amplitude_frequency_table.capacity(); i++ ) {
-    amplitude_frequency_table[i] = 0;
-  }
+  amplitude_frequency_table.resize(256, 0);
 
-  /* The track we're using in the file */
-  int track = AF_DEFAULT_TRACK; 
-
-  /* Our filehandle from libaudiofile */
-  AFfilehandle handle = afOpenFile( filename.c_str(), "r", NULL );
-  if( handle == AF_NULL_FILEHANDLE ) {
+  libspectrum_wav_reader *reader = NULL;
+  size_t rate, length;
+  if( libspectrum_wav_reader_open( &reader, filename.c_str(), &rate,
+                                   &length ) ) {
     std::ostringstream err;
-    err << "couldn't open '" << filename << "'";
+    err << "couldn't open WAV file '" << filename << "'";
     throw audio2tape_exception(err.str().c_str());
   }
 
-  if( afSetVirtualSampleFormat( handle, track, AF_SAMPFMT_UNSIGNED, 8 ) ) {
-    afCloseFile( handle );
-    throw audio2tape_exception("couldn't set virtual sample format");
+  std::vector<libspectrum_byte> samples;
+  try {
+    if( !length )
+      throw audio2tape_exception("Empty WAV file, nothing to convert");
+    samples.resize( length );
+
+    libspectrum_signed_word chunk[4096];
+    for( size_t offset = 0; offset < length; ) {
+      size_t count = length - offset;
+      if( count > 4096 ) count = 4096;
+      size_t frames;
+      if( libspectrum_wav_reader_read( reader, chunk, count, &frames ) ||
+          frames != count )
+        throw audio2tape_exception("failed to read WAV samples");
+      for( size_t i = 0; i < frames; i++ )
+        samples[offset + i] = ( (long)chunk[i] + 32768L ) / 256;
+      offset += frames;
+    }
+  } catch( ... ) {
+    libspectrum_wav_reader_close( reader );
+    throw;
   }
+  if( libspectrum_wav_reader_close( reader ) )
+    throw audio2tape_exception("failed to close WAV file");
 
-  if( afSetVirtualChannels( handle, track, 1 ) ) {
-    afCloseFile( handle );
-    throw audio2tape_exception("couldn't set virtual channel count");
-  }
-
-  int length = afGetFrameCount( handle, track );
-
-  libspectrum_byte *buffer =
-    (libspectrum_byte *)malloc(length * afGetChannels(handle, track));
-
-  int frames = afReadFrames( handle, track, buffer, length );
-  if( frames == -1 ) {
-    std::ostringstream err;
-    err << "Can't calculate number of audio frames in '" << filename << "'";
-    free(buffer);
-    afCloseFile( handle );
-    throw audio2tape_exception(err.str().c_str());
-  }
-
-  if( !length ) {
-    free(buffer);
-    afCloseFile( handle );
-    throw audio2tape_exception("Empty audiofile, nothing to convert");
-  }
-
-  if( frames != length ) {
-    std::ostringstream err;
-    err << "Read " << frames << " frames, but expected " << length;
-    free(buffer);
-    afCloseFile( handle );
-    throw audio2tape_exception(err.str().c_str());
-  }
-
-  sample_rate = afGetRate( handle, track );
+  libspectrum_byte *buffer = &samples[0];
+  sample_rate = rate;
 
   for( libspectrum_byte* byte = buffer; byte < buffer+length; byte++ ) {
     amplitude_frequency_table[*byte]++;
   }
 
-  interpolator upsampler( buffer, length, afGetRate( handle, track ),
+  interpolator upsampler( buffer, length, sample_rate,
                           source_machine_hz );
 
   libspectrum_byte last_val =
@@ -120,13 +103,6 @@ soundfile::soundfile( std::string filename, trigger* edge_detector,
 
   // and the last pulse
   pulses.push_back(val);
-
-  if( afCloseFile( handle ) ) {
-    free(buffer);
-    throw audio2tape_exception("failed to close audio file");
-  }
-
-  free(buffer);
 
   if( show_stats ) display_stats();
 }

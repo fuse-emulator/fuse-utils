@@ -28,6 +28,6 @@ jobs:
     uses: ./.github/workflows/build_linux_sub.yml
     with:
       name: Default
-      dependencies: "libaudiofile-dev libgcrypt-dev libglib2.0-dev libjpeg-dev libpng-dev zlib1g-dev"
+      dependencies: "libgcrypt-dev libglib2.0-dev libjpeg-dev libpng-dev zlib1g-dev"
       configure_params: ""
       run_check: true

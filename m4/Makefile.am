@@ -20,7 +20,6 @@
 ## E-mail: philip-fuse@shadowmagic.org.uk
 
 EXTRA_DIST += \
-              m4/audiofile.m4 \
               m4/ax_create_stdint_h.m4 \
               m4/iconv.m4 \
               m4/lib-ld.m4 \

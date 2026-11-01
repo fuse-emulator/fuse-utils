@@ -20,6 +20,7 @@ EXTRA_DIST += \
 	tests/tapeconv_roundtrip.sh \
 	tests/snapconv_roundtrip.sh \
 	tests/tzxlist_listing.sh \
+	tests/wav_io.sh \
 	tests/fixtures/tap-standard.tap \
 	tests/fixtures/sna-48k.sna
 
@@ -33,3 +34,6 @@ check-local:
 	UTILS_TEST_SRCDIR=$(srcdir) \
 	UTILS_TEST_TOPBUILDDIR=$(top_builddir) \
 	sh $(srcdir)/tests/tzxlist_listing.sh
+	UTILS_TEST_SRCDIR=$(srcdir) \
+	UTILS_TEST_TOPBUILDDIR=$(top_builddir) \
+	sh $(srcdir)/tests/wav_io.sh
