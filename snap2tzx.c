@@ -993,6 +993,10 @@ create_loader( libspectrum_byte *buffer, libspectrum_snap *snap,
   int border_colour;
   size_t i, ppay;
   libspectrum_byte machine, attributes;
+  int capabilities;
+
+  capabilities = libspectrum_machine_capabilities(
+    libspectrum_snap_machine( snap ) );
 
   border_colour = settings->load_colour;
 
@@ -1001,6 +1005,15 @@ create_loader( libspectrum_byte *buffer, libspectrum_snap *snap,
 
   /* Place the loader data into the buffer */
   memcpy( buffer, loader_data, loader_length );
+
+  /* Timex machines need their SCLD registers restored. Redirect the
+     register-restore routine to a trampoline loaded by extra blocks. */
+  if( capabilities & ( LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_MEMORY |
+                       LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_VIDEO ) ) {
+    buffer[ 0x104 ] = 0xc3; /* JP 0x55f4 */
+    buffer[ 0x105 ] = 0xf4;
+    buffer[ 0x106 ] = 0x55;
+  }
 
   /* And then put the turbo loader code itself in */
   memcpy( buffer + 341 + 256, turbo_loader, turbo_loader_length );
@@ -1326,6 +1339,118 @@ add_page( libspectrum_tape *tape, libspectrum_snap *snap, int page,
   return 0;
 }
 
+/* Add a short extension block and its loader table entry */
+static int
+add_extension_block( libspectrum_tape *tape, libspectrum_byte *loader,
+                     size_t *loader_table_entry, libspectrum_word address,
+                     const libspectrum_byte *data, size_t length,
+                     const settings_t *settings )
+{
+  libspectrum_tape_block *block;
+  libspectrum_byte *buffer;
+  int error;
+
+  block = libspectrum_tape_block_alloc( LIBSPECTRUM_TAPE_BLOCK_TURBO );
+
+  error = create_turbo_header( block, settings->speed );
+  if( error ) { libspectrum_tape_block_free( block ); return error; }
+
+  loader[ table_offset + ( *loader_table_entry * 4 )     ] = 0x10;
+  loader[ table_offset + ( *loader_table_entry * 4 ) + 1 ] =
+    ( address + length - 1 ) >> 8;
+  write_word( &loader[ table_offset + ( *loader_table_entry * 4 ) + 2 ],
+              length );
+
+  libspectrum_tape_block_set_data_length( block, length + 2 );
+
+  buffer = malloc( ( length + 2 ) * sizeof( libspectrum_byte ) );
+  if( !buffer ) {
+    print_error( "out of memory at %s:%d", __FILE__, __LINE__ );
+    libspectrum_tape_block_free( block );
+    return 1;
+  }
+
+  buffer[0] = 0xaa;
+  memcpy( &buffer[1], data, length );
+  buffer[ length + 1 ] = calc_checksum( buffer, length + 1 );
+
+  libspectrum_tape_block_set_data( block, buffer );
+
+  (*loader_table_entry)++;
+
+  if( libspectrum_tape_append_block( tape, block ) ) {
+    libspectrum_tape_block_free( block );
+    return 1;
+  }
+
+  return 0;
+}
+
+/* Add the Timex SCLD restoration trampoline and snippet */
+static int
+add_timex_extension( libspectrum_tape *tape, libspectrum_snap *snap,
+                     libspectrum_byte *loader, size_t *loader_table_entry,
+                     const settings_t *settings )
+{
+  libspectrum_byte final[12], snippet[12];
+  libspectrum_byte im, di_ei;
+  libspectrum_word pc, sp;
+  size_t i;
+  int error;
+
+  pc = libspectrum_snap_pc( snap );
+  sp = libspectrum_snap_sp( snap );
+
+  switch( libspectrum_snap_im( snap ) ) {
+  case 0: im = 0x46; break;
+  case 1: im = 0x56; break;
+  case 2: im = 0x5e; break;
+  default: im = 0x56; break;
+  }
+
+  di_ei = libspectrum_snap_iff1( snap ) ? 0xfb : 0xf3;
+
+  /* 0x55f4: LD SP,sp; IM x; DI/EI; CALL 0x53f4; JP pc */
+  final[0] = 0x31; final[1] = sp & 0xff; final[2] = sp >> 8;
+  final[3] = 0xed; final[4] = im;
+  final[5] = di_ei;
+  final[6] = 0xcd; final[7] = 0xf4; final[8] = 0x53;
+  final[9] = 0xc3; final[10] = pc & 0xff; final[11] = pc >> 8;
+
+  /* 0x53f4: PUSH AF; LD A,HSR; OUT (0xf4),A; LD A,DEC; OUT (0xff),A;
+             POP AF; RET */
+  snippet[0] = 0xf5;
+  snippet[1] = 0x3e; snippet[2] = libspectrum_snap_out_scld_hsr( snap );
+  snippet[3] = 0xd3; snippet[4] = 0xf4;
+  snippet[5] = 0x3e; snippet[6] = libspectrum_snap_out_scld_dec( snap );
+  snippet[7] = 0xd3; snippet[8] = 0xff;
+  snippet[9] = 0xf1;
+  snippet[10] = 0xc9;
+  snippet[11] = 0x00;
+
+  /* The loader writes blocks backwards, so store the bytes reversed. */
+  for( i = 0; i < sizeof( final ) / 2; i++ ) {
+    libspectrum_byte tmp = final[ i ];
+    final[ i ] = final[ sizeof( final ) - 1 - i ];
+    final[ sizeof( final ) - 1 - i ] = tmp;
+  }
+  for( i = 0; i < sizeof( snippet ) / 2; i++ ) {
+    libspectrum_byte tmp = snippet[ i ];
+    snippet[ i ] = snippet[ sizeof( snippet ) - 1 - i ];
+    snippet[ sizeof( snippet ) - 1 - i ] = tmp;
+  }
+
+  error = add_extension_block( tape, loader, loader_table_entry, 0x55f4,
+                               final, sizeof( final ), settings );
+  if( error ) return error;
+
+  error = add_extension_block( tape, loader, loader_table_entry, 0x53f4,
+                               snippet, sizeof( snippet ), settings );
+  if( error ) return error;
+
+  return 0;
+}
+
 /* Add a block to overwrite our loader code if needed */
 static int
 add_extra_block( libspectrum_tape *tape, libspectrum_snap *snap,
@@ -1417,6 +1542,14 @@ create_main_data( libspectrum_tape *tape, libspectrum_snap *snap,
     error =
       add_page( tape, snap, page_order[i].page, page_order[i].address, loader,
 		&loader_table_entry, settings );
+    if( error ) return error;
+  }
+
+  if( libspectrum_machine_capabilities( libspectrum_snap_machine( snap ) ) &
+      ( LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_MEMORY |
+        LIBSPECTRUM_MACHINE_CAPABILITY_TIMEX_VIDEO ) ) {
+    error = add_timex_extension( tape, snap, loader, &loader_table_entry,
+                                 settings );
     if( error ) return error;
   }
 
