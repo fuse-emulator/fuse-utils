@@ -79,6 +79,9 @@ jobs:
       - name: (8) Make
         run: make
 
+      - name: (8b) Run tests
+        run: make check
+
       - name: (9) Install
         run: sudo make install
 
