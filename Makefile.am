@@ -141,6 +141,10 @@ noinst_HEADERS = compat.h ide.h utils.h audio2tape.h importer/interpolator.h \
 
 noinst_LIBRARIES =
 
+# Use 'cr' rather than automake 1.16's default 'cru': modern ar defaults to
+# deterministic mode, so the 'u' modifier is ignored (and warns about it).
+ARFLAGS = cr
+
 EXTRA_DIST = \
 	     update-release.py \
 	     .agents/skills/README.md \

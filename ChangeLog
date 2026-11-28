@@ -1,3 +1,21 @@
+2026-11-04  Philip Kendall  <philip-fuse@shadowmagic.org.uk>
+
+        * Version 1.5.2 released
+
+        * audio2tape, tape2wav
+          * Use libspectrum's PCM WAV I/O instead of libaudiofile
+            (Fredrick Meunier).
+
+        * snap2tzx
+          * Restore Timex SCLD registers in the generated loader (bug #180,
+            patch #519) (Fredrick Meunier).
+
+        * General
+          * Run utility tests in native Linux and macOS CI builds
+            (patch #520) (Fredrick Meunier).
+          * Fix libspectrum WAV backend checks and refresh the Linux
+            linker cache in CI builds (Fredrick Meunier).
+
 2026-10-17  Fredrick Meunier  <fredm@spamcop.net>
 
         * Version 1.5.1 released
