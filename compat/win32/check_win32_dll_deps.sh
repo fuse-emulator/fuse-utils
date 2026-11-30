@@ -11,7 +11,7 @@ is_system_dll() {
   case "$1" in
     kernel32.dll|user32.dll|gdi32.dll|advapi32.dll|shell32.dll|ole32.dll| \
     oleaut32.dll|uuid.dll|ws2_32.dll|comdlg32.dll|winmm.dll|version.dll| \
-    msvcrt.dll|bcrypt.dll|ntdll.dll|shlwapi.dll|crypt32.dll|dbghelp.dll| \
+    msvcrt.dll|ucrtbase.dll|bcrypt.dll|ntdll.dll|shlwapi.dll|crypt32.dll|dbghelp.dll| \
     psapi.dll|iphlpapi.dll|secur32.dll|setupapi.dll|imm32.dll|mpr.dll| \
     winspool.drv|api-ms-win-*|ext-ms-*|comctl32.dll|dwmapi.dll|dnsapi.dll| \
     dwrite.dll|gdiplus.dll|hid.dll|msimg32.dll|opengl32.dll|rpcrt4.dll|usp10.dll) return 0 ;;
@@ -56,6 +56,13 @@ changed=1
 while [ "$changed" -ne 0 ]; do
   changed=0
   while IFS= read -r file; do
+    # Inspect outside process substitution so invalid PE files fail the build.
+    imports=$(objdump -p "$file") || exit 1
+    if [ -n "${WIN32_DLL_EXPECT_FORMAT:-}" ] &&
+       ! grep -F "file format $WIN32_DLL_EXPECT_FORMAT" <<< "$imports" > /dev/null; then
+      echo "Wrong binary format for ${file}: expected ${WIN32_DLL_EXPECT_FORMAT}" >&2
+      exit 1
+    fi
     while IFS= read -r dll; do
       dll_lc=$(printf '%s' "$dll" | tr '[:upper:]' '[:lower:]')
       if is_system_dll "$dll_lc"; then
@@ -81,7 +88,7 @@ while [ "$changed" -ne 0 ]; do
         exit 1
       fi
     done < <(
-      objdump -p "$file" 2>/dev/null | grep 'DLL Name' | sed 's/.*DLL Name: //'
+      printf '%s\n' "$imports" | grep 'DLL Name' | sed 's/.*DLL Name: //'
     )
   done < <(find_binaries)
 done

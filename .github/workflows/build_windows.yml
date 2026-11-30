@@ -27,5 +27,5 @@ jobs:
     uses: ./.github/workflows/build_windows_sub.yml
     with:
       name: Default
-      dependencies: "mingw64-i686-libxml2"
+      dependencies: "mingw-w64-ucrt-x86_64-libxml2"
       configure_params: ""

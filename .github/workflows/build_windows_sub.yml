@@ -10,146 +10,77 @@ on:
         required: true
       dependencies:
         type: string
-        required: false
         default: ""
       configure_params:
         type: string
-        required: false
         default: ""
       libspectrum_key:
         type: string
-        required: false
         default: "fuse-utils"
       upload_artifacts:
         type: boolean
-        required: false
         default: false
       ref:
         type: string
-        required: false
         default: ""
 
 jobs:
   build:
-    name: Build Utils
+    name: Build Utils (MSYS2 UCRT64)
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
-        shell: bash.exe --login --norc -eo pipefail -o igncr '{0}'
+        shell: msys2 {0}
     env:
-      CYGWIN_NOWINPATH: 1
-      
-      # Custom build libraries
-      CPPFLAGS: "-I/usr/local/i686-w64-mingw32/include"
-      LDFLAGS: "-L/usr/local/i686-w64-mingw32/lib"
-      PKG_CONFIG_LIBDIR: "/usr/local/i686-w64-mingw32/lib/pkgconfig:/usr/i686-w64-mingw32/sys-root/mingw/lib/pkgconfig"
+      CPPFLAGS: -I/opt/fuse/include
+      LDFLAGS: -L/opt/fuse/lib
+      WIN32_DLL_SEARCH_DIRS: /opt/fuse/bin
+      WIN32_DLL_EXPECT_FORMAT: pei-x86-64
     steps:
-      - name: (1) Prepare environment
-        run: |
-          cd ${GITHUB_WORKSPACE}
-
-          echo "Adjust autocrlf in git.."
-          git config --global core.autocrlf input
-
-          echo -n "Current directory: "
-          pwd
-          ls -la
-        shell: bash
-
-      - name: (2) Check out repository code
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
-      - name: (2b) Resolve Cygwin package cache path
-        id: cygwin-cache-path
-        run: |
-          if (Test-Path -LiteralPath 'D:\') {
-            $workVol = 'D:'
-          } else {
-            $workVol = 'C:'
-          }
-
-          echo "work-vol=$workVol" >> $env:GITHUB_OUTPUT
-          echo "package-cache=$workVol\cygwin-packages" >> $env:GITHUB_OUTPUT
-        shell: powershell
-
-      - name: (3) Restore Cygwin packages
-        id: cygwin-cache-load
-        uses: actions/cache/restore@v6
+      - name: Install MSYS2 build tools and native 64-bit dependencies
+        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
         with:
-          path: |
-            ${{ steps.cygwin-cache-path.outputs.package-cache }}
-          key: cygwin-packages-libspectrum-1
-
-      - name: (4) Install Cygwin (32 bit) with libs
-        uses: cygwin/cygwin-install-action@711d29f3da23c9f4a1798e369a6f01198c13b11a # v6
-        with:
-          work-vol: ${{ steps.cygwin-cache-path.outputs.work-vol }}
-          platform: x86
-          packages: |
-            autoconf \
-            automake \
-            bison \
-            dos2unix \
-            flex \
-            gcc-core \
-            gcc-g++ \
-            gettext-devel \
-            libtool \
-            make \
-            zip \
-            mingw64-i686-bzip2 \
-            mingw64-i686-gcc-core \
-            mingw64-i686-gcc-g++ \
-            mingw64-i686-libgcrypt \
-            mingw64-i686-libgpg-error \
-            mingw64-i686-libjpeg-turbo \
-            mingw64-i686-libpng \
-            mingw64-i686-win-iconv \
-            mingw64-i686-winpthread \
-            mingw64-i686-zlib \
-            pkg-config \
+          msystem: UCRT64
+          update: true
+          cache: true
+          install: >-
+            autoconf-wrapper automake-wrapper libtool make git bison flex
+            dos2unix zip
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libgcrypt mingw-w64-ucrt-x86_64-bzip2
+            mingw-w64-ucrt-x86_64-libjpeg-turbo mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-zlib
             ${{ inputs.dependencies }}
 
-      - name: (5) Download libspectrum artefact
+      - name: Download libspectrum artefact
         uses: actions/download-artifact@v8
         with:
-          name: libspectrum-installed-windows-${{ inputs.libspectrum_key }}
+          name: libspectrum-installed-windows-ucrt64-${{ inputs.libspectrum_key }}
           path: libspectrum
 
-      - name: (6) Install libspectrum from artefact
+      - name: Install libspectrum from artefact
         run: |
-          cd ${GITHUB_WORKSPACE}
-          # Extract (-x) files into /usr/local (cannot work with root /)
-          mkdir /usr/local/i686-w64-mingw32 || true
-          tar --directory /usr/local/i686-w64-mingw32 -xvf libspectrum/libspectrum-installed-windows.tar
-          echo "Done"
+          mkdir -p /opt/fuse
+          tar --directory /opt/fuse -xvf libspectrum/libspectrum-installed-windows.tar
 
-      - name: (7) Autogen.sh
+      - name: Configure for Windows
         run: |
-          cd ${GITHUB_WORKSPACE}
-          echo "Running autogen.sh .."
+          set -o pipefail
+          export PATH="/opt/fuse/bin:$PATH"
+          # /etc/profile resets this variable at each MSYS2 shell startup.
+          export PKG_CONFIG_PATH="/opt/fuse/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
           ./autogen.sh
+          ./configure --prefix=/opt/fuse --disable-static \
+            ${{ inputs.configure_params }} 2>&1 | tee configure.out
 
-      - name: (8) Configure for Windows
+      - name: Verify output from configure
         run: |
-          cd ${GITHUB_WORKSPACE}
-          echo "Running configure .."
-          ./configure \
-          --build=i686-pc-cygwin \
-          --host=i686-w64-mingw32 \
-          --prefix=/usr/local/i686-w64-mingw32 \
-          --disable-static \
-          ${{ inputs.configure_params }} \
-          |& tee ./configure.out
-
-      - name: (9) Verify output from configure
-        # Most of the tested strings are common for all Windows builds
-        run: |          
-          cd ${GITHUB_WORKSPACE}
-          
           .github/scripts/in_config.sh "The Fuse utils are ready to be compiled"
           .github/scripts/in_config.sh "zlib support: yes"
           .github/scripts/in_config.sh "libjpeg support: yes"
@@ -157,41 +88,25 @@ jobs:
           .github/scripts/in_config.sh "libgcrypt support: yes"
           .github/scripts/in_config.sh "libspectrum PCM WAV I/O: yes"
           .github/scripts/in_config.sh "libspectrum's internal GLib replacement: yes"
-          
 
-      - name: (10) Make
+      - name: Build and package
         run: |
-          cd ${GITHUB_WORKSPACE}
-          
-          echo "Running make .."
-          make
-
-      - name: (11) Install
-        run: |
-          cd ${GITHUB_WORKSPACE}
-          
-          echo "Running make dist-win32-dir .."
+          export PATH="/opt/fuse/bin:$PATH"
+          make -j2
           make install dist-win32-dir
 
-      - name: (11b) Verify DLL dependencies in distribution
+      - name: Verify DLL dependencies in distribution
         run: |
-          repo_root=$(cygpath -u "${GITHUB_WORKSPACE}")
-          dist_dir=$(cd "${repo_root}" && ls -d *-win32 2>/dev/null | head -n 1)
-          test -n "$dist_dir" && test -d "${repo_root}/${dist_dir}" || { echo "ERROR: win32 distribution directory not found"; exit 1; }
-          bash "${repo_root}/compat/win32/check_win32_dll_deps.sh" "${repo_root}/${dist_dir}"
+          for dist_dir in *-win32; do
+            test -d "$dist_dir"
+            bash compat/win32/check_win32_dll_deps.sh "$dist_dir"
+          done
 
-      - name: (12) Create distribution zip
+      - name: Create distribution zip
         if: ${{ inputs.upload_artifacts }}
-        run: |
-          cd ${GITHUB_WORKSPACE}
+        run: make dist-win32-zip
 
-          echo "Running make dist-win32-zip .."
-          make dist-win32-zip
-
-          echo "Distribution files:"
-          ls -la *.zip *.sha1 2>/dev/null || echo "No zip files found"
-
-      - name: (13) Upload artifacts
+      - name: Upload artifacts
         if: ${{ inputs.upload_artifacts }}
         uses: actions/upload-artifact@v7
         with:
@@ -199,7 +114,3 @@ jobs:
           path: |
             *.zip
             *.sha1
-
-      - name: (14) Finish
-        run: |
-          echo "🍏 Finishing with status ${{ job.status }}."
